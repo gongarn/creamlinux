@@ -40,6 +40,12 @@ ADD_EXECUTABLE(creamlinux_vtable_test
 )
 add_test(NAME vtable COMMAND creamlinux_vtable_test)
 
+ADD_EXECUTABLE(creamlinux_dlc_enum_test
+    ${CMAKE_SOURCE_DIR}/tests/test_dlc_enum.cpp
+    ${CMAKE_SOURCE_DIR}/src/config.cpp
+)
+add_test(NAME dlc_enum COMMAND creamlinux_dlc_enum_test)
+
 ADD_EXECUTABLE(creamlinux_fork_test
     ${CMAKE_SOURCE_DIR}/tests/test_fork.cpp
     ${CMAKE_SOURCE_DIR}/src/config.cpp

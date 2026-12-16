@@ -70,10 +70,7 @@ extern "C" void* CreateInterface(const char *pName, int *pReturnCode) {
 
 extern "C" int SteamAPI_ISteamApps_GetDLCCount(ISteamApps* self) {
     spdlog::info("SteamAPI_ISteamApps_GetDLCCount called (flat API)");
-    if (is_unlockall()) {
-        return self->GetDLCCount();
-    }
-    return (int)dlcs.size();
+    return (int)effective_dlc_enumeration(self).size();
 }
 
 extern "C" bool SteamAPI_ISteamApps_BIsDlcInstalled(ISteamApps* self, AppId_t appID) {
@@ -107,20 +104,23 @@ extern "C" bool SteamAPI_ISteamApps_BIsSubscribedApp(ISteamApps* self, AppId_t a
 
 extern "C" bool SteamAPI_ISteamApps_BGetDLCDataByIndex(ISteamApps* self, int iDLC, AppId_t* pAppID, bool* pbAvailable, char* pchName, int cchNameBufferSize) {
     spdlog::info("SteamAPI_ISteamApps_BGetDLCDataByIndex called (flat API)");
-    if (is_unlockall()) {
-        return self->BGetDLCDataByIndex(iDLC, pAppID, pbAvailable, pchName, cchNameBufferSize);
-    }
-    if ((size_t)iDLC >= dlcs.size()) {
+    const std::vector<DlcEntry>& list = effective_dlc_enumeration(self);
+    if (iDLC < 0 || (size_t)iDLC >= list.size()) {
         return false;
     }
 
-    *pAppID = std::get<0>(dlcs[iDLC]);
-    *pbAvailable = true;
-
-    const char* name = std::get<1>(dlcs[iDLC]).c_str();
-    size_t slen = std::min((size_t)cchNameBufferSize - 1, std::get<1>(dlcs[iDLC]).size());
-    memcpy((void*)pchName, (void*)name, slen);
-    *(pchName + slen) = 0x0;
+    const DlcEntry& entry = list[iDLC];
+    if (pAppID != nullptr) {
+        *pAppID = entry.id;
+    }
+    if (pbAvailable != nullptr) {
+        *pbAvailable = entry.available;
+    }
+    if (pchName != nullptr && cchNameBufferSize > 0) {
+        size_t slen = std::min((size_t)cchNameBufferSize - 1, entry.name.size());
+        memcpy((void*)pchName, (void*)entry.name.c_str(), slen);
+        *(pchName + slen) = 0x0;
+    }
 
     return true;
 }

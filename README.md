@@ -94,6 +94,14 @@ Set `unlockall = true` in the `[config]` section of `cream_api.ini` and every DL
 the game knows about is treated as installed - the `[dlc]` list is not needed
 (though it is still useful when you want to control exactly which DLCs show up).
 
+Steam's own DLC list (what `GetDLCCount` / `BGetDLCDataByIndex` return) is
+incomplete for a few games - EU4, for example, stops at `642780` (The Rus
+Awakening, 2017), so every expansion from Cradle of Civilization onwards is
+missing from it. Clausewitz titles decide which DLC are *installed* from that
+list alone, so creamlinux exposes Steam's entries first and then appends every
+`[dlc]` id Steam does not report; those DLCs otherwise stay disabled no matter
+what the ownership hooks answer.
+
 Set `logging = false` in `[config]` to silence creamlinux log output (it logs
 to stderr by default).
 

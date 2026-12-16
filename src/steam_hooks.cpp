@@ -2,10 +2,43 @@
 
 #include <algorithm>
 #include <cstring>
+#include <utility>
 
 #include "config.h"
 #include "interface_versions.h"
 #include "spdlog/spdlog.h"
+
+// Effective DLC enumeration shared by the interface wrapper and the flat API
+// hooks. Built once and leaked on purpose: Clausewitz games fork() without
+// exec(), and the child runs static destructors on exit (see tests/test_fork).
+const std::vector<DlcEntry>& effective_dlc_enumeration(ISteamApps* real_apps) {
+    static const std::vector<DlcEntry>* cached = nullptr;
+    if (cached == nullptr) {
+        std::vector<DlcEntry> steam_entries;
+        if (is_unlockall() && real_apps != nullptr) {
+            // Ask the real Steam client what it reports, then let
+            // make_dlc_enumeration append the DLCs it does not know about.
+            const int count = real_apps->GetDLCCount();
+            steam_entries.reserve(count);
+            for (int i = 0; i < count; ++i) {
+                AppId_t id = 0;
+                bool available = false;
+                char name[256] = {0};
+                if (!real_apps->BGetDLCDataByIndex(i, &id, &available, name, sizeof(name))) {
+                    continue;
+                }
+                steam_entries.push_back(DlcEntry{id, available, name});
+            }
+            spdlog::info("Steam reports {0} DLC, {1} listed in cream_api.ini",
+                         (int)steam_entries.size(), (int)dlcs.size());
+        }
+        cached = new std::vector<DlcEntry>(
+            make_dlc_enumeration(std::move(steam_entries), dlcs, is_unlockall()));
+        spdlog::info("Exposing {0} DLC through GetDLCCount/BGetDLCDataByIndex",
+                     (int)cached->size());
+    }
+    return *cached;
+}
 
 class Hookey_SteamApps_Class : public ISteamApps {
 public:
@@ -15,11 +48,7 @@ public:
     bool BIsVACBanned() { return false; }
     int GetDLCCount() {
         spdlog::info("ISteamApps->GetDLCCount called PID {0}", getpid());
-        if (is_unlockall()) {
-            // the game knows its own DLCs - expose the real count
-            return real_steamApps->GetDLCCount();
-        }
-        return dlcs.size();
+        return (int)effective_dlc_enumeration(real_steamApps).size();
     }
     bool BIsDlcInstalled(AppId_t appID) {
         spdlog::info("ISteamApps->BIsDlcInstalled called");
@@ -35,20 +64,23 @@ public:
     }
     bool BGetDLCDataByIndex(int iDLC, AppId_t* pAppID, bool* pbAvailable, char* pchName, int cchNameBufferSize) {
         spdlog::info("ISteamApps->BGetDLCDataByIndex called");
-        if (is_unlockall()) {
-            return real_steamApps->BGetDLCDataByIndex(iDLC, pAppID, pbAvailable, pchName, cchNameBufferSize);
-        }
-        if ((size_t)iDLC >= dlcs.size()) {
+        const std::vector<DlcEntry>& list = effective_dlc_enumeration(real_steamApps);
+        if (iDLC < 0 || (size_t)iDLC >= list.size()) {
             return false;
         }
 
-        *pAppID = std::get<0>(dlcs[iDLC]);
-        *pbAvailable = true;
-
-        const char* name = std::get<1>(dlcs[iDLC]).c_str();
-        size_t slen = std::min((size_t)cchNameBufferSize - 1, std::get<1>(dlcs[iDLC]).size());
-        memcpy((void*)pchName, (void*)name, slen);
-        *(pchName + slen) = 0x0;
+        const DlcEntry& entry = list[iDLC];
+        if (pAppID != nullptr) {
+            *pAppID = entry.id;
+        }
+        if (pbAvailable != nullptr) {
+            *pbAvailable = entry.available;
+        }
+        if (pchName != nullptr && cchNameBufferSize > 0) {
+            size_t slen = std::min((size_t)cchNameBufferSize - 1, entry.name.size());
+            memcpy((void*)pchName, (void*)entry.name.c_str(), slen);
+            *(pchName + slen) = 0x0;
+        }
 
         return true;
     }

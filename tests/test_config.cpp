@@ -96,6 +96,18 @@ int main() {
     load_config(kUnlockIni);
     CHECK(is_unlockall(), "unlockall true when set in [config]");
 
+    // --- repeated SteamAPI_Init is idempotent ------------------------------
+    // Clausewitz games call SteamAPI_Init several times per process; the DLC
+    // list must not grow with duplicates on every call.
+    const char* kRepeatIni = "/tmp/creamlinux_test_repeat.ini";
+    f = fopen(kRepeatIni, "w");
+    fprintf(f, "[dlc]\n394360 = Hearts of Iron IV\n281990 = Stellaris\n");
+    fclose(f);
+    load_config(kRepeatIni);
+    load_config(kRepeatIni);
+    CHECK(dlcs.size() == 2, "load_config does not duplicate DLC entries");
+    CHECK(ini["dlc"].size() == 2, "ini structure is rebuilt, not merged");
+
     if (failures == 0) {
         printf("\nAll tests passed.\n");
         return 0;
