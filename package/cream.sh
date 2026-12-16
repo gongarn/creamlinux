@@ -63,19 +63,34 @@ trap 'rm -rf "$CREAM_TMPDIR"' EXIT
 
 copy_file "$PWD/lib32Creamlinux.so" "$CREAM_TMPDIR/lib32Creamlinux.so"
 copy_file "$PWD/lib64Creamlinux.so" "$CREAM_TMPDIR/lib64Creamlinux.so"
-copy_file "$LIBSTEAM_API_DIR/libsteam_api.so" "$CREAM_TMPDIR/libsteam_api.so"
 
 # Preload only the creamlinux library matching the game's bitness; ld.so
 # would otherwise log 'wrong ELF class' noise for the other one (issue #71).
 # ELF class byte at offset 4: 01 = 32-bit (ELFCLASS32), 02 = 64-bit (ELFCLASS64).
-ELF_CLASS=$(od -An -t x1 -j 4 -N 1 "$CREAM_TMPDIR/libsteam_api.so" 2>/dev/null | tr -d ' \n')
+#
+# The game's own libsteam_api.so is deliberately NOT preloaded: it carries the
+# SONAME "libsteam_api.so", so a preloaded copy shadows every other
+# libsteam_api.so in the process. Launchers that bundle their own SDK copy
+# (Paradox launcher-v2 / greenworks, CK3) then cannot resolve their symbols
+# (SteamInternal_SteamAPI_Init, SteamEncryptedAppTicket_*) and die at Steam
+# API init. Games resolve their own copy through DT_NEEDED + RUNPATH, which is
+# also what our RTLD_NEXT lookups resolve against.
+# CREAM_PRELOAD_STEAM_API=1 restores the old behaviour for games that load
+# libsteam_api.so by name (dlopen) without a RUNPATH next to the binary.
+ELF_CLASS=$(od -An -t x1 -j 4 -N 1 "$LIBSTEAM_API_DIR/libsteam_api.so" 2>/dev/null | tr -d ' \n')
 case "$ELF_CLASS" in
     01) PRELOAD_LIBS="$CREAM_TMPDIR/lib32Creamlinux.so" ;;
     02) PRELOAD_LIBS="$CREAM_TMPDIR/lib64Creamlinux.so" ;;
     *)  PRELOAD_LIBS="$CREAM_TMPDIR/lib64Creamlinux.so $CREAM_TMPDIR/lib32Creamlinux.so" ;; # unknown: both
 esac
+if [ "${CREAM_PRELOAD_STEAM_API:-}" = "1" ]; then
+    copy_file "$LIBSTEAM_API_DIR/libsteam_api.so" "$CREAM_TMPDIR/libsteam_api.so"
+    PRELOAD_LIBS="$PRELOAD_LIBS $CREAM_TMPDIR/libsteam_api.so"
+fi
 
-LD_PRELOAD="$LD_PRELOAD $PRELOAD_LIBS $CREAM_TMPDIR/libsteam_api.so" "$@"
+# Trim the leading space when LD_PRELOAD was empty (keeps the variable tidy;
+# ld.so tolerates it either way).
+LD_PRELOAD="${LD_PRELOAD:+$LD_PRELOAD }$PRELOAD_LIBS" "$@"
 EXITCODE=$?
 rm -rf "$CREAM_TMPDIR"
 exit $EXITCODE

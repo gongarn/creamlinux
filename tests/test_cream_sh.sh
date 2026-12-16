@@ -4,6 +4,8 @@
 #   - works from any working directory (#62)
 #   - mangohud mode exports MANGOHUD/MANGOHUD_DLSYM (#51)
 #   - preloads only the bitness-matching creamlinux lib (#71)
+#   - never preloads the game's libsteam_api.so (its SONAME would shadow the
+#     SDK copy bundled by launchers such as Paradox launcher-v2/greenworks)
 #   - copies the libs into a space-free private temp dir and cleans up
 #
 # Usage: bash test_cream_sh.sh <package-dir>
@@ -68,11 +70,11 @@ check "64-bit: cream.sh exits 0" test -s "$WORK/preload64.txt"
 check "64-bit: lib64Creamlinux preloaded" \
     grep -q "lib64Creamlinux.so" "$WORK/preload64.txt"
 check "64-bit: lib32Creamlinux NOT preloaded" \
-    grep -qv "lib32Creamlinux.so" "$WORK/preload64.txt"
-check "64-bit: libsteam_api preloaded" \
-    grep -q "libsteam_api.so" "$WORK/preload64.txt"
+    sh -c '! grep -q "lib32Creamlinux.so" "$1"' _ "$WORK/preload64.txt"
+check "64-bit: game libsteam_api NOT preloaded (SONAME shadowing)" \
+    sh -c '! grep -q "libsteam_api.so" "$1"' _ "$WORK/preload64.txt"
 check "64-bit: preload paths contain no spaces" \
-    grep -qv ' ' "$WORK/preload64.txt"
+    sh -c '! grep -q " " "$1"' _ "$WORK/preload64.txt"
 check "64-bit: mangohud vars unset" \
     grep -q "^|$" "$WORK/preload64.txt"
 
@@ -82,7 +84,9 @@ run_game "$GAME" "$WORK/preload32.txt"
 check "32-bit: lib32Creamlinux preloaded" \
     grep -q "lib32Creamlinux.so" "$WORK/preload32.txt"
 check "32-bit: lib64Creamlinux NOT preloaded" \
-    grep -qv "lib64Creamlinux.so" "$WORK/preload32.txt"
+    sh -c '! grep -q "lib64Creamlinux.so" "$1"' _ "$WORK/preload32.txt"
+check "32-bit: game libsteam_api NOT preloaded" \
+    sh -c '! grep -q "libsteam_api.so" "$1"' _ "$WORK/preload32.txt"
 
 # --- 3. mangohud mode ----------------------------------------------------
 printf '\177ELF\002' > "$GAME/binaries/libsteam_api.so"
@@ -104,6 +108,16 @@ run_game "$GAME" "$WORK/preload_cl.txt"
 AFTER=$(ls -d /tmp/creamlinux.* 2>/dev/null | wc -l)
 check "cleanup: no leftover /tmp/creamlinux.* dirs" \
     test "$BEFORE" -eq "$AFTER"
+
+# --- 5b. CREAM_PRELOAD_STEAM_API=1 opt-in restores the old preload --------
+printf '\177ELF\002' > "$GAME/binaries/libsteam_api.so"
+( cd "$GAME" && CREAM_PRELOAD_STEAM_API=1 sh ./cream.sh /bin/sh -c \
+    'printf "%s\n" "$LD_PRELOAD" > "$1"' _ "$WORK/preload_optin.txt" \
+) >/dev/null 2>&1
+check "opt-in: libsteam_api preloaded when CREAM_PRELOAD_STEAM_API=1" \
+    grep -q "libsteam_api.so" "$WORK/preload_optin.txt"
+check "opt-in: hook still preloaded" \
+    grep -q "lib64Creamlinux.so" "$WORK/preload_optin.txt"
 
 # --- 6. missing libsteam_api.so -> clear error ---------------------------
 EMPTY="$WORK/Empty Game"
