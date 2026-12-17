@@ -269,6 +269,9 @@ public:
 static Hookey_SteamApps_Class* steamapps_instance = nullptr;
 
 ISteamApps* Hookey_SteamApps(ISteamApps* real_steamApps) {
+    if (real_steamApps == nullptr) {
+        return nullptr;  // nothing to wrap; handing out a wrapper would crash on the first vtable call
+    }
     if (steamapps_instance != NULL) {
         return steamapps_instance;
     }
@@ -360,6 +363,9 @@ static Hookey_SteamUser_Class21* steamuser21_instance = nullptr;
 static Hookey_SteamUser_Class23* steamuser23_instance = nullptr;
 
 ISteamUser021* Hookey_SteamUser21(ISteamUser021* real_steamUser) {
+    if (real_steamUser == nullptr) {
+        return nullptr;
+    }
     if (steamuser21_instance != NULL) {
         return steamuser21_instance;
     }
@@ -369,6 +375,9 @@ ISteamUser021* Hookey_SteamUser21(ISteamUser021* real_steamUser) {
 }
 
 ISteamUser* Hookey_SteamUser23(ISteamUser* real_steamUser) {
+    if (real_steamUser == nullptr) {
+        return nullptr;
+    }
     if (steamuser23_instance != NULL) {
         return steamuser23_instance;
     }
@@ -624,6 +633,9 @@ static Hookey_SteamClient_Class20* steamclient20_instance = nullptr;
 static Hookey_SteamClient_Class23* steamclient23_instance = nullptr;
 
 ISteamClient020* Hookey_SteamClient20(ISteamClient020* real_steamClient) {
+    if (real_steamClient == nullptr) {
+        return nullptr;
+    }
     if (steamclient20_instance != NULL) {
         return steamclient20_instance;
     }
@@ -638,6 +650,9 @@ ISteamClient020* Hookey_SteamClient20(ISteamClient020* real_steamClient) {
 // SteamInternal_CreateInterface would hit a symbol lookup error. Defined
 // here with the same leaky singleton pattern as the other wrappers.
 ISteamClient* Hookey_SteamClient23(ISteamClient* real_steamClient) {
+    if (real_steamClient == nullptr) {
+        return nullptr;
+    }
     if (steamclient23_instance != NULL) {
         return steamclient23_instance;
     }

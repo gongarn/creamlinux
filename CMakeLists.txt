@@ -59,6 +59,24 @@ ADD_EXECUTABLE(creamlinux_flat_test
 TARGET_LINK_LIBRARIES(creamlinux_flat_test ${CMAKE_DL_LIBS})
 add_test(NAME flat COMMAND creamlinux_flat_test)
 
+# Regression for launchers that bundle their own libsteam_api.so and dlopen()
+# it with RTLD_LOCAL (Paradox launcher-v2 / greenworks, CK3): the hooks must
+# resolve the real symbols in that private copy instead of calling NULL.
+ADD_LIBRARY(creamlinux_fake_steam_sdk SHARED
+    ${CMAKE_SOURCE_DIR}/tests/fake_steam_sdk.cpp
+)
+SET_TARGET_PROPERTIES(creamlinux_fake_steam_sdk PROPERTIES
+    PREFIX ""
+    OUTPUT_NAME "libsteam_api")
+
+ADD_EXECUTABLE(creamlinux_private_sdk_test
+    ${CMAKE_SOURCE_DIR}/tests/test_private_sdk.cpp
+    ${CMAKE_SOURCE_DIR}/src/config.cpp
+)
+TARGET_LINK_LIBRARIES(creamlinux_private_sdk_test ${CMAKE_DL_LIBS})
+add_test(NAME private_sdk COMMAND creamlinux_private_sdk_test
+    $<TARGET_FILE:creamlinux_fake_steam_sdk>)
+
 add_test(NAME cream_sh COMMAND bash
     ${CMAKE_SOURCE_DIR}/tests/test_cream_sh.sh
     ${CMAKE_SOURCE_DIR}/package)

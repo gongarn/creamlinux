@@ -53,11 +53,72 @@ void ensure_realdlsym() {
     }
 }
 
+// Resolve the real implementation of an SDK symbol.
+//
+// RTLD_NEXT only sees the global scope: our LD_PRELOADed .so plus whatever
+// the main executable links. A process that loads its own SDK copy with
+// dlopen(RTLD_LOCAL) - Electron/greenworks in the Paradox launcher-v2 does -
+// keeps that copy out of the global scope, so RTLD_NEXT returns NULL and
+// calling the result jumps to address 0. That is the SIGSEGV the CK3 launcher
+// hit in SteamInternal_ContextInit under greenworks' GetSteamId.
+//
+// Fallback: ask every loaded libsteam_api.so for the symbol. The name filter
+// keeps the search to SDK copies and skips our own hooks, which would
+// otherwise resolve back to themselves.
+// The callback only collects names; dlopen() is not called while the loader
+// lock is held by dl_iterate_phdr().
+struct SymbolSearch {
+    const char* name;
+    const char* paths[8];
+    int count;
+};
+
+static int collect_sdk_paths(struct dl_phdr_info *info, size_t size, void *data) {
+    SymbolSearch* search = static_cast<SymbolSearch*>(data);
+    if (info->dlpi_name == NULL || strstr(info->dlpi_name, "libsteam_api.so") == NULL) {
+        return 0;
+    }
+    if (search->count < 8) {
+        search->paths[search->count++] = info->dlpi_name;
+    }
+    return 0;
+}
+
+static void* resolve_real_symbol(const char* name) {
+    ensure_realdlsym();
+    void* sym = real_dlsym(RTLD_NEXT, name);
+    if (sym != NULL) {
+        return sym;
+    }
+
+    SymbolSearch search = {name, {NULL}, 0};
+    dl_iterate_phdr(collect_sdk_paths, &search);
+    // Last loaded copy first: the dlopen(RTLD_LOCAL) copy is appended after
+    // the executable's own NEEDED libraries.
+    for (int i = search.count - 1; i >= 0; --i) {
+        void* handle = dlopen(search.paths[i], RTLD_NOW | RTLD_NOLOAD | RTLD_LOCAL);
+        if (handle == NULL) {
+            continue;
+        }
+        sym = real_dlsym(handle, name);
+        dlclose(handle);  // NOLOAD handle: only drops our own reference
+        if (sym != NULL) {
+            spdlog::info("resolved {0} from a privately loaded libsteam_api.so", name);
+            return sym;
+        }
+    }
+    return NULL;
+}
+
 extern "C" void* CreateInterface(const char *pName, int *pReturnCode) {
     ensure_realdlsym();
     void *S_CALLTYPE (*real)(const char *pName, int *pReturnCode);
-    *(void**)(&real) = real_dlsym(RTLD_NEXT, "CreateInterface");
+    *(void**)(&real) = resolve_real_symbol("CreateInterface");
     spdlog::info("CreateInterface called pszVersion: {}", pName);
+    if (real == NULL) {
+        spdlog::error("CreateInterface: no real implementation found");
+        return NULL;
+    }
     return real(pName, pReturnCode);
 }
 
@@ -138,8 +199,12 @@ extern "C" EUserHasLicenseForAppResult SteamAPI_ISteamUser_UserHasLicenseForApp(
 extern "C" void* S_CALLTYPE SteamInternal_FindOrCreateUserInterface(HSteamUser hSteamUser, const char *pszVersion) {
     ensure_realdlsym();
     void* S_CALLTYPE (*real)(HSteamUser hSteamUser, const char *pszVersion);
-    *(void**)(&real) = real_dlsym(RTLD_NEXT, "SteamInternal_FindOrCreateUserInterface");
+    *(void**)(&real) = resolve_real_symbol("SteamInternal_FindOrCreateUserInterface");
     spdlog::info("SteamInternal_FindOrCreateUserInterface called pszVersion: {}", pszVersion);
+    if (real == NULL) {
+        spdlog::error("SteamInternal_FindOrCreateUserInterface: no real implementation found");
+        return NULL;
+    }
     // Steamapps Interface call is hooked here (v008 and v009 share a vtable prefix, one wrapper is enough)
     if (strstr(pszVersion, STEAMAPPS_INTERFACE_VERSION_N008) == pszVersion ||
         strstr(pszVersion, STEAMAPPS_INTERFACE_VERSION_N009) == pszVersion) {
@@ -169,8 +234,12 @@ extern "C" void* S_CALLTYPE SteamInternal_FindOrCreateUserInterface(HSteamUser h
 extern "C" void* S_CALLTYPE SteamInternal_CreateInterface(const char *pszVersion) {
     ensure_realdlsym();
      void* S_CALLTYPE (*real)(const char *pszVersion);
-    *(void**)(&real) = real_dlsym(RTLD_NEXT, "SteamInternal_CreateInterface");
+    *(void**)(&real) = resolve_real_symbol("SteamInternal_CreateInterface");
     spdlog::info("SteamInternal_CreateInterface called pszVersion: {}", pszVersion);
+    if (real == NULL) {
+        spdlog::error("SteamInternal_CreateInterface: no real implementation found");
+        return NULL;
+    }
 
     // Steamapps Interface call is hooked here (v008 and v009 share a vtable prefix, one wrapper is enough)
     if (strstr(pszVersion, STEAMAPPS_INTERFACE_VERSION_N008) == pszVersion ||
@@ -228,7 +297,11 @@ extern "C" ISteamClient *S_CALLTYPE SteamClient() {
     ensure_realdlsym();
     spdlog::info("SteamClient() called");
     void* S_CALLTYPE (*real)();
-    *(void**)(&real) = real_dlsym(RTLD_NEXT, "SteamClient");
+    *(void**)(&real) = resolve_real_symbol("SteamClient");
+    if (real == NULL) {
+        spdlog::error("SteamClient(): no real implementation found");
+        return NULL;
+    }
     ISteamClient* val = (ISteamClient*)real();
     if (ini["methods"]["hook_steamclient_accessor"] == "true") {
         spdlog::info("SteamClient() hooked (hook_steamclient_accessor=true)");
@@ -243,8 +316,12 @@ extern "C" ISteamClient *S_CALLTYPE SteamClient() {
 extern "C" void* S_CALLTYPE SteamInternal_ContextInit(void *pContextInitData) {
     ensure_realdlsym();
     void* S_CALLTYPE (*real)(void *pContextInitData);
-    *(void**)(&real) = real_dlsym(RTLD_NEXT, "SteamInternal_ContextInit");
+    *(void**)(&real) = resolve_real_symbol("SteamInternal_ContextInit");
     spdlog::info("SteamInternal_ContextInit called");
+    if (real == NULL) {
+        spdlog::error("SteamInternal_ContextInit: no real implementation found");
+        return NULL;
+    }
     return real(pContextInitData);
 }
 
@@ -257,7 +334,11 @@ extern "C" ISteamApps *S_CALLTYPE SteamApps() {
 
     //get isteamapps
     void* S_CALLTYPE (*real)();
-    *(void**)(&real) = real_dlsym(RTLD_NEXT, "SteamApps");
+    *(void**)(&real) = resolve_real_symbol("SteamApps");
+    if (real == NULL) {
+        spdlog::error("SteamApps(): no real implementation found");
+        return NULL;
+    }
     ISteamApps* val = (ISteamApps*)real();
     //return val;
     return Hookey_SteamApps(val);
@@ -269,7 +350,11 @@ extern "C" ISteamUser *S_CALLTYPE SteamUser() {
 
     //get isteamuser
     void* S_CALLTYPE (*real)();
-    *(void**)(&real) = real_dlsym(RTLD_NEXT, "SteamUser");
+    *(void**)(&real) = resolve_real_symbol("SteamUser");
+    if (real == NULL) {
+        spdlog::error("SteamUser(): no real implementation found");
+        return NULL;
+    }
     ISteamUser* val = (ISteamUser*)real();
     //return val;
     // legacy accessor: games on old SDKs expect the SteamUser020/021 vtable
@@ -308,10 +393,9 @@ extern "C" bool SteamAPI_Init()
     // the spaghetti below this comment is calling the original Init function
     // can probably be simplified but i'm no c++ expert
     bool (*real)();
-    *(void**)(&real) = real_dlsym(RTLD_NEXT, "SteamAPI_Init");
-    char* errstr = dlerror();
-    if (errstr != NULL) {
-        spdlog::error("SteamAPI_Init failed; A dynamic linking error occurred: {0}", errstr);
+    *(void**)(&real) = resolve_real_symbol("SteamAPI_Init");
+    if (real == NULL) {
+        spdlog::error("SteamAPI_Init failed; no real implementation found");
         spdlog::error("Listing open libraries.");
         dl_iterate_phdr(printdliter, NULL);
         return false;
